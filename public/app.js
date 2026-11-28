@@ -620,6 +620,20 @@
   const voiceInput = $('#voiceInput');
   const micBtn = $('#micBtn');
   const voiceStatus = $('#voiceStatus');
+  const audioLevel = $('#audioLevel');
+  const levelBars = $('#audioLevel span');
+
+  // Re-focus the voice bar so Wispr Flow can keep dictating hands-free.
+  // Called after every order is added and on various focus-loss events.
+  function refocusVoiceBar() {
+    // Don't steal focus while a modal is open or a text field inside a modal is focused.
+    const anyModalOpen = $('.modal').some(m => !m.hidden);
+    if (anyModalOpen) return;
+    const ae = document.activeElement;
+    // Don't yank focus from another input the user is actively typing into.
+    if (ae && ae !== voiceInput && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA') && ae.value) return;
+    try { voiceInput.focus({ preventScroll: true }); } catch (_) { voiceInput.focus(); }
+  }
 
   function scheduleAutoSubmit() {
     clearTimeout(submitTimer);
@@ -633,72 +647,236 @@
   function submitVoiceText() {
     clearTimeout(submitTimer);
     const text = voiceInput.value.trim();
-    if (!text) return;
+    if (!text) { refocusVoiceBar(); return; }
     const parsed = parseCommand(text);
     voiceInput.value = '';
-    applyCommand(parsed);
+    voiceStatus.textContent = '';
+    applyCommand(parsed).finally(refocusVoiceBar);
   }
 
+  // Listen to input, change, AND keydown so dictation tools that fire
+  // synthetic events (or only 'change' on blur) are all caught.
   voiceInput.addEventListener('input', scheduleAutoSubmit);
+  voiceInput.addEventListener('change', scheduleAutoSubmit);
   voiceInput.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); submitVoiceText(); }
   });
+  // Re-focus if the bar ever loses focus to the body (e.g. after a toast click).
+  voiceInput.addEventListener('blur', () => {
+    setTimeout(() => {
+      const ae = document.activeElement;
+      if (!ae || ae === document.body) refocusVoiceBar();
+    }, 200);
+  });
   $('#submitVoice').addEventListener('click', submitVoiceText);
 
-  // Continuous mic via SpeechRecognition
+  // ---------- Audio level visualizer ----------
+  let audioCtx = null;
+  let analyser = null;
+  let mediaStream = null;
+  let levelRAF = 0;
+
+  function startLevelVisualizer(stream) {
+    stopLevelVisualizer();
+    mediaStream = stream;
+    try {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const source = audioCtx.createMediaStreamSource(stream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.7;
+      source.connect(analyser);
+      audioLevel.classList.add('active');
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        if (!analyser) return;
+        analyser.getByteFrequencyData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) sum += data[i];
+        const avg = sum / data.length / 255; // 0..1
+        const segs = levelBars.length;
+        const lit = Math.round(avg * segs * 1.8);
+        levelBars.forEach((bar, i) => {
+          const on = i < lit;
+          bar.style.transform = on ? 'scaleY(' + (0.5 + Math.min(1, (lit - i) / 3)) + ')' : 'scaleY(0.25)';
+        });
+        if (avg > 0.45) audioLevel.classList.add('peak'); else audioLevel.classList.remove('peak');
+        levelRAF = requestAnimationFrame(tick);
+      };
+      tick();
+    } catch (e) {
+      // Visualizer is a nice-to-have; fall back to a CSS pulse only.
+      audioLevel.classList.add('active');
+    }
+  }
+
+  function stopLevelVisualizer() {
+    cancelAnimationFrame(levelRAF);
+    levelRAF = 0;
+    audioLevel.classList.remove('active', 'peak');
+    levelBars.forEach(bar => { bar.style.transform = 'scaleY(0.25)'; });
+    if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
+    if (audioCtx) { try { audioCtx.close(); } catch (_) {} audioCtx = null; }
+    analyser = null;
+  }
+
+  // ---------- Continuous mic via SpeechRecognition ----------
+  // Keep a separate getUserMedia stream purely for the visualizer so the user
+  // gets a live audio-level indicator even though SpeechRecognition owns the
+  // actual transcription. We request the mic once on first toggle.
+  async function ensureMicStream() {
+    if (mediaStream) return mediaStream;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return null;
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      return mediaStream;
+    } catch (e) {
+      return null;
+    }
+  }
+
   micBtn.addEventListener('click', toggleMic);
 
-  function toggleMic() {
-    if (!SR) { toast('Voice recognition not supported in this browser. Type instead.'); voiceInput.focus(); return; }
+  function setMicState(cls) {
+    micBtn.classList.remove('listening', 'denied', 'idle-busy');
+    if (cls) micBtn.classList.add(cls);
+  }
+
+  function micError(message) {
+    setMicState('denied');
+    voiceStatus.textContent = message;
+    stopLevelVisualizer();
+    toast(message);
+    setTimeout(() => { if (!continuous) voiceStatus.textContent = ''; }, 3000);
+  }
+
+  async function toggleMic() {
     if (continuous) {
-      continuous = false;
-      micBtn.classList.remove('listening');
-      voiceStatus.textContent = '';
-      if (recognition) { try { recognition.stop(); } catch (_) {} }
+      stopMic();
       return;
     }
+    if (!SR) {
+      toast('Voice recognition not supported in this browser. Type into the bar instead — Wispr Flow dictation still works.');
+      refocusVoiceBar();
+      return;
+    }
+    // Request mic permission up front for the visualizer AND recognition.
+    setMicState('idle-busy');
+    voiceStatus.textContent = 'Requesting microphone…';
+    const stream = await ensureMicStream();
+    if (!stream) {
+      // Permission was denied OR no mediaDevices. Recognition likely won't work either.
+      continuous = false;
+      micError('Microphone blocked. Allow mic access in your browser, then try again. (If you are in a preview iframe, open the app in its own tab.)');
+      return;
+    }
+    startLevelVisualizer(stream);
+
     continuous = true;
-    micBtn.classList.add('listening');
+    setMicState('listening');
     voiceStatus.textContent = 'listening…';
-    recognition = new SR();
+
+    try {
+      recognition = new SR();
+    } catch (e) {
+      micError('SpeechRecognition unavailable in this browser.');
+      return;
+    }
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = ''; // empty = let browser/Wispr Flow decide
+    // Some browsers reject an empty lang; pick the user's locale as a neutral default.
+    // Wispr Flow overrides the actual transcription language regardless.
+    recognition.lang = (navigator.language && navigator.language.length >= 2) ? navigator.language : 'en-IN';
+
     let baseText = '';
     recognition.onresult = (ev) => {
       let interim = '';
       let finalChunk = '';
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        const r = ev.results[i];
-        if (r.isFinal) finalChunk += r[0].transcript;
-        else interim += r[0].transcript;
+        const res = ev.results[i];
+        if (!res) continue;
+        const alt = res[0];
+        const transcript = alt && typeof alt.transcript === 'string' ? alt.transcript : '';
+        if (res.isFinal) finalChunk += transcript;
+        else interim += transcript;
       }
       if (finalChunk) {
-        baseText += (baseText ? ' ' : '') + finalChunk.trim();
-        voiceInput.value = baseText;
-        scheduleAutoSubmit();
-        // after submit fires it clears; reset base
-        setTimeout(() => { baseText = voiceInput.value; }, 1300);
-      } else {
-        voiceInput.value = (baseText ? baseText + ' ' : '') + interim;
+        const clean = finalChunk.trim();
+        if (clean) {
+          baseText += (baseText ? ' ' : '') + clean;
+          voiceInput.value = baseText;
+          scheduleAutoSubmit();
+          // After auto-submit clears the box, reset the running base text.
+          setTimeout(() => { baseText = voiceInput.value; }, 1300);
+        }
+      } else if (interim) {
+        voiceInput.value = (baseText ? baseText + ' ' : '') + interim.trim();
       }
     };
-    recognition.onerror = (e) => { voiceStatus.textContent = 'mic error: ' + e.error; };
+    recognition.onerror = (e) => {
+      const err = e && e.error ? e.error : 'unknown';
+      if (err === 'not-allowed' || err === 'service-not-allowed') {
+        continuous = false;
+        micError('Microphone permission denied. Allow access and retry.');
+      } else if (err === 'no-speech') {
+        // benign in continuous mode — just keep listening
+        voiceStatus.textContent = 'listening (no speech yet)…';
+      } else if (err === 'audio-capture') {
+        continuous = false;
+        micError('No microphone found. Connect a mic and retry.');
+      } else if (err === 'network') {
+        voiceStatus.textContent = 'network error — will retry…';
+      } else {
+        voiceStatus.textContent = 'mic error: ' + err;
+      }
+    };
     recognition.onend = () => {
       if (continuous) {
+        // Restart recognition automatically (Chrome stops it periodically).
         try { recognition.start(); } catch (_) {}
       } else {
-        micBtn.classList.remove('listening');
+        setMicState(null);
         voiceStatus.textContent = '';
+        stopLevelVisualizer();
       }
     };
-    try { recognition.start(); } catch (e) { voiceStatus.textContent = 'mic error'; }
+    try {
+      recognition.start();
+    } catch (e) {
+      // If it's already started, that's fine; otherwise surface the error.
+      continuous = false;
+      micError('Could not start microphone. Try again.');
+    }
   }
 
-  // Auto-focus the voice bar for hands-free typing
-  setTimeout(() => voiceInput.focus(), 300);
+  function stopMic() {
+    continuous = false;
+    setMicState(null);
+    voiceStatus.textContent = '';
+    if (recognition) {
+      recognition.onend = null; // prevent auto-restart
+      try { recognition.stop(); } catch (_) {}
+      recognition = null;
+    }
+    stopLevelVisualizer();
+    refocusVoiceBar();
+  }
 
   // ---------- Init ----------
+  // Auto-focus the voice bar for hands-free dictation on load and re-focus
+  // whenever the window regains focus (e.g. after switching back from another app).
+  setTimeout(refocusVoiceBar, 300);
+  window.addEventListener('focus', refocusVoiceBar);
+  // Some browsers pause SpeechSynthesis/AudioContext until a user gesture;
+  // unlock the audio context on first interaction.
+  document.addEventListener('pointerdown', function unlock() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state === 'suspended') ctx.resume();
+    } catch (_) {}
+    document.removeEventListener('pointerdown', unlock);
+  }, { once: true });
+
   refreshState().then(() => {
     if (!Object.keys(state.kitchens).length) openModal('kitchenModal');
   });

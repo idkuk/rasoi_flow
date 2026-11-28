@@ -37,12 +37,15 @@
         </svg>
       </button>
       <div class="voice-input-wrap">
-        <input id="voiceInput" class="voice-input" type="text" placeholder="Wispr Flow: speak any language — orders, dishes, corrections… (auto-submits 1.2s after you stop)" autocomplete="off" />
+        <input id="voiceInput" class="voice-input" type="text" placeholder="Wispr Flow: speak any language — orders, dishes, corrections… (auto-submits 1.2s after you stop)" autocomplete="off" autocapitalize="off" spellcheck="false" />
         <div class="voice-status" id="voiceStatus"></div>
+        <div class="audio-level" id="audioLevel" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
       </div>
-      <button id="submitVoice" class="btn btn-primary">Send</button>
+      <button id="submitVoice" class="btn btn-primary">Submit Voice</button>
     </div>
-    <div class="voice-hint" id="voiceHint">Hands-free mode listens continuously. Try: “2 paneer tiffin, less spicy, Powai 1 pm, payment pending”</div>
+    <div class="voice-hint" id="voiceHint">Hands-free: mic listens continuously, voice bar auto-submits 1.2s after you stop. Try: “2 paneer tiffin, less spicy, Powai 1 pm, payment pending”</div>
   </section>
 
   <main class="app-main">

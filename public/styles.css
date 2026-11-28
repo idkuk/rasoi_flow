@@ -97,6 +97,8 @@ h1, h2, h3 { line-height: 1.25; margin: 0; font-weight: 700; }
   transition: background .15s ease, transform .1s ease;
 }
 .mic-btn.listening { background: var(--success); animation: pulse 1.4s ease-in-out infinite; }
+.mic-btn.denied { background: var(--error); }
+.mic-btn.idle-busy { background: var(--muted); }
 @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(31,138,91,0.5);} 50% { box-shadow: 0 0 0 12px rgba(31,138,91,0);} }
 .voice-input-wrap { position: relative; flex: 1 1 auto; min-width: 0; }
 .voice-input {
@@ -110,6 +112,19 @@ h1, h2, h3 { line-height: 1.25; margin: 0; font-weight: 700; }
   position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
   font-size: 0.72rem; color: #8b94a8; pointer-events: none;
 }
+.audio-level {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  display: flex; gap: 3px; padding: 0 6px; pointer-events: none; opacity: 0.35;
+  transition: opacity .2s ease;
+}
+.audio-level.active { opacity: 1; }
+.audio-level span {
+  flex: 1; height: 100%; background: #4a5573; border-radius: 2px;
+  transform: scaleY(0.3); transform-origin: center;
+  transition: transform .08s ease, background .15s ease;
+}
+.audio-level.active span { background: var(--primary); }
+.audio-level.peak span { background: var(--success); }
 .voice-hint {
   max-width: 920px; margin: 8px auto 0; font-size: 0.76rem; color: #97a0b5;
 }
