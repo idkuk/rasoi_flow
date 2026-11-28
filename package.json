@@ -1,0 +1,15 @@
+{
+  "name": "rasoiflow",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Automatic every-language voice-first order and ingredient manager for Indian home chefs and cloud kitchens",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node index.js",
+    "build": "echo \"No build step required\" && exit 0"
+  },
+  "dependencies": {
+    "express": "^4.22.3"
+  }
+}

@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+  <meta name="theme-color" content="#0f1729" />
+  <title>RasoiFlow — Voice-First Order & Ingredient Manager</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-mark">R</div>
+        <div class="brand-text">
+          <div class="brand-title">RasoiFlow</div>
+          <div class="brand-sub" id="activeKitchenName">No kitchen selected</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <select id="kitchenSelect" class="kitchen-select" aria-label="Select kitchen"></select>
+        <button id="newKitchenBtn" class="btn btn-ghost" title="New kitchen">+ Kitchen</button>
+        <select id="voiceSelect" class="voice-select" aria-label="Announcement voice" title="Announcement voice"></select>
+      </div>
+    </div>
+  </header>
+
+  <!-- Wispr Flow / Hands-Free Voice Bar -->
+  <section class="voice-bar" id="voiceBar">
+    <div class="voice-bar-inner">
+      <button id="micBtn" class="mic-btn" aria-label="Continuous microphone">
+        <svg id="micIcon" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>
+        </svg>
+      </button>
+      <div class="voice-input-wrap">
+        <input id="voiceInput" class="voice-input" type="text" placeholder="Wispr Flow: speak any language — orders, dishes, corrections… (auto-submits 1.2s after you stop)" autocomplete="off" />
+        <div class="voice-status" id="voiceStatus"></div>
+      </div>
+      <button id="submitVoice" class="btn btn-primary">Send</button>
+    </div>
+    <div class="voice-hint" id="voiceHint">Hands-free mode listens continuously. Try: “2 paneer tiffin, less spicy, Powai 1 pm, payment pending”</div>
+  </section>
+
+  <main class="app-main">
+    <!-- Simulate incoming orders -->
+    <section class="card sim-card">
+      <div class="card-head">
+        <h2>Simulate Incoming Orders</h2>
+        <span class="muted">Short, non-disturbing source alerts</span>
+      </div>
+      <div class="sim-row">
+        <button class="sim-btn sim-zomato" data-source="Zomato">Zomato order</button>
+        <button class="sim-btn sim-swiggy" data-source="Swiggy">Swiggy order</button>
+        <button class="sim-btn sim-whatsapp" data-source="WhatsApp">WhatsApp order</button>
+        <button class="sim-btn sim-phone" data-source="Phone">Phone order</button>
+      </div>
+    </section>
+
+    <!-- Total raw ingredients tracker -->
+    <section class="card totals-card" id="totalsCard">
+      <div class="card-head">
+        <h2>Total Raw Ingredients Needed</h2>
+        <span class="muted">Across all active (new/preparing) orders</span>
+      </div>
+      <div id="totalsList" class="totals-list"><div class="muted">No active orders yet.</div></div>
+    </section>
+
+    <!-- Kitchen Prep Board -->
+    <section class="card orders-card">
+      <div class="card-head">
+        <h2>Kitchen Prep Board</h2>
+        <div class="filter-row">
+          <button class="chip active" data-filter="all">All</button>
+          <button class="chip" data-filter="new">New</button>
+          <button class="chip" data-filter="preparing">Preparing</button>
+          <button class="chip" data-filter="packed">Packed</button>
+        </div>
+      </div>
+      <div id="ordersList" class="orders-list"></div>
+    </section>
+
+    <!-- Menu & Ingredients -->
+    <section class="card menu-card">
+      <div class="card-head">
+        <h2>Menu &amp; Ingredients</h2>
+        <button id="addDishBtn" class="btn btn-secondary">+ Add Dish</button>
+      </div>
+      <div id="dishesList" class="dishes-list"></div>
+    </section>
+  </main>
+
+  <!-- Dish modal -->
+  <div class="modal" id="dishModal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="dishModalTitle">Add Dish</h3>
+        <button class="modal-close" data-close="dishModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Dish name</span>
+          <input id="dishName" type="text" placeholder="e.g. Paneer Tiffin" />
+        </label>
+        <div class="field">
+          <span>Ingredients per serving</span>
+          <div id="ingredientRows" class="ingredient-rows"></div>
+          <button id="addIngredientRow" class="btn btn-ghost btn-sm">+ Add ingredient</button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close="dishModal">Cancel</button>
+        <button id="saveDishBtn" class="btn btn-primary">Save Dish</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- New kitchen modal -->
+  <div class="modal" id="kitchenModal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Create Cloud Kitchen</h3>
+        <button class="modal-close" data-close="kitchenModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Kitchen name</span>
+          <input id="newKitchenName" type="text" placeholder="e.g. Maa’s Tiffin Kitchen" />
+        </label>
+        <button id="loadSampleBtn" class="btn btn-secondary" style="margin-top:12px">Load Sample Cloud Kitchen (1-click)</button>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close="kitchenModal">Cancel</button>
+        <button id="createKitchenBtn" class="btn btn-primary">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- WhatsApp receipt modal -->
+  <div class="modal" id="receiptModal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>WhatsApp Receipt</h3>
+        <button class="modal-close" data-close="receiptModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <textarea id="receiptText" class="receipt-text" readonly rows="10"></textarea>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close="receiptModal">Close</button>
+        <button id="copyReceiptBtn" class="btn btn-primary">Copy</button>
+        <a id="waShareBtn" class="btn btn-secondary" target="_blank" rel="noopener">Share on WhatsApp</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <div class="chime-banner" id="chimeBanner" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
