@@ -760,36 +760,38 @@
       refocusVoiceBar();
       return;
     }
-    // Request mic permission up front for the visualizer AND recognition.
+    // Start SpeechRecognition FIRST — it manages its own microphone permission
+    // separately from getUserMedia. In sandboxed preview iframes getUserMedia is
+    // often blocked, but SpeechRecognition can still work, so we must not gate it.
     setMicState('idle-busy');
-    voiceStatus.textContent = 'Requesting microphone…';
-    const stream = await ensureMicStream();
-    if (!stream) {
-      // Permission was denied OR no mediaDevices. Recognition likely won't work either.
-      continuous = false;
-      micError('Microphone blocked. Allow mic access in your browser, then try again. (If you are in a preview iframe, open the app in its own tab.)');
-      return;
-    }
-    startLevelVisualizer(stream);
+    voiceStatus.textContent = 'Starting microphone…';
 
-    continuous = true;
-    setMicState('listening');
-    voiceStatus.textContent = 'listening…';
-
+    let createdRecognition = null;
     try {
-      recognition = new SR();
+      createdRecognition = new SR();
     } catch (e) {
       micError('SpeechRecognition unavailable in this browser.');
       return;
     }
-    recognition.continuous = true;
-    recognition.interimResults = true;
+    createdRecognition.continuous = true;
+    createdRecognition.interimResults = true;
     // Some browsers reject an empty lang; pick the user's locale as a neutral default.
     // Wispr Flow overrides the actual transcription language regardless.
-    recognition.lang = (navigator.language && navigator.language.length >= 2) ? navigator.language : 'en-IN';
+    createdRecognition.lang = (navigator.language && navigator.language.length >= 2) ? navigator.language : 'en-IN';
+
+    continuous = true;
+    recognition = createdRecognition;
+    setMicState('listening');
+    voiceStatus.textContent = 'listening…';
+
+    // Best-effort audio-level visualizer. If getUserMedia is blocked (common in
+    // preview iframes), just skip it — the mic still works without the bars.
+    ensureMicStream().then(stream => {
+      if (stream && continuous) startLevelVisualizer(stream);
+    }).catch(() => {});
 
     let baseText = '';
-    recognition.onresult = (ev) => {
+    createdRecognition.onresult = (ev) => {
       let interim = '';
       let finalChunk = '';
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
@@ -813,11 +815,11 @@
         voiceInput.value = (baseText ? baseText + ' ' : '') + interim.trim();
       }
     };
-    recognition.onerror = (e) => {
+    createdRecognition.onerror = (e) => {
       const err = e && e.error ? e.error : 'unknown';
       if (err === 'not-allowed' || err === 'service-not-allowed') {
         continuous = false;
-        micError('Microphone permission denied. Allow access and retry.');
+        micError('Microphone permission denied. Allow access in your browser, then retry. (In a preview iframe, open the app in its own tab.)');
       } else if (err === 'no-speech') {
         // benign in continuous mode — just keep listening
         voiceStatus.textContent = 'listening (no speech yet)…';
@@ -830,21 +832,22 @@
         voiceStatus.textContent = 'mic error: ' + err;
       }
     };
-    recognition.onend = () => {
-      if (continuous) {
+    createdRecognition.onend = () => {
+      if (continuous && recognition === createdRecognition) {
         // Restart recognition automatically (Chrome stops it periodically).
-        try { recognition.start(); } catch (_) {}
-      } else {
+        try { createdRecognition.start(); } catch (_) {}
+      } else if (!continuous) {
         setMicState(null);
         voiceStatus.textContent = '';
         stopLevelVisualizer();
       }
     };
     try {
-      recognition.start();
+      createdRecognition.start();
     } catch (e) {
       // If it's already started, that's fine; otherwise surface the error.
       continuous = false;
+      recognition = null;
       micError('Could not start microphone. Try again.');
     }
   }
