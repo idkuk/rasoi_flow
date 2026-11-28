@@ -12,6 +12,13 @@
   let continuous = false;
   let recognition = null;
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  // Detect whether we are embedded in a restricted preview iframe; if so the
+  // browser mic (getUserMedia / SpeechRecognition) is frequently blocked, but
+  // Wispr Flow dictation into the voice bar still works perfectly.
+  const IN_IFRAME = (function () {
+    try { return window.self !== window.top; } catch (_) { return true; }
+  })();
+  const IFRAME_MIC_HINT = 'Preview iframe blocks browser mic — use Wispr Flow directly in the voice bar above (auto-submits!) or open in a full browser tab.';
 
   // ---------- API ----------
   async function api(path, opts) {
@@ -28,11 +35,32 @@
     clearTimeout(t._t); t._t = setTimeout(() => { t.hidden = true; }, 2200);
   }
   function activeKitchen() { return state.activeKitchenId ? state.kitchens[state.activeKitchenId] : null; }
+  // Fuzzy/partial dish match: returns the best saved dish for a spoken name,
+  // or null if nothing is close. Scoring favours token overlap so "paneer"
+  // matches "Paneer Bhurji Tiffin" and "paneer tiffin" matches it too.
   function findDish(name) {
-    const k = activeKitchen(); if (!k) return null;
-    const lower = (name || '').toLowerCase().trim();
-    return k.dishes.find(d => d.name.toLowerCase() === lower) ||
-      k.dishes.find(d => d.name.toLowerCase().includes(lower) || lower.includes(d.name.toLowerCase())) || null;
+    const k = activeKitchen(); if (!k || !k.dishes || !k.dishes.length) return null;
+    const spoken = (name || '').toLowerCase().trim();
+    if (!spoken) return null;
+    const spokenTokens = spoken.split(/\s+/).filter(Boolean);
+    let best = null; let bestScore = 0;
+    k.dishes.forEach(d => {
+      const dname = (d.name || '').toLowerCase().trim();
+      if (!dname) return;
+      const dTokens = dname.split(/\s+/).filter(Boolean);
+      let score = 0;
+      if (dname === spoken) score = 100;
+      else if (dname.includes(spoken) || spoken.includes(dname)) score = 60;
+      else {
+        // token overlap: each spoken token that appears in the dish name counts
+        spokenTokens.forEach(st => {
+          if (dTokens.some(dt => dt === st || dt.includes(st) || st.includes(dt))) score += 15;
+        });
+      }
+      if (score > bestScore) { bestScore = score; best = d; }
+    });
+    // Require at least one token match to avoid wild false positives.
+    return bestScore >= 15 ? best : null;
   }
   function escapeHtml(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
 
@@ -243,10 +271,13 @@
 
     if (parsed.intent === 'order') {
       if (!parsed.items.length) { toast('Could not detect any dishes in that order. Try “2 paneer tiffin”.'); return; }
-      // match dishId
+      // Fuzzy-match each spoken dish to a saved menu item. Unmatched dishes
+      // are STILL added to the order — they just carry no dishId so the order
+      // card shows a friendly "new dish" tag instead of being rejected.
       parsed.items.forEach(it => {
         const d = findDish(it.dishName);
-        if (d) { it.dishId = d.id; it.dishName = d.name; }
+        if (d) { it.dishId = d.id; it.dishName = d.name; it.matched = true; }
+        else { it.dishId = ''; it.matched = false; }
       });
       const order = {
         customerName: parsed.customerName || 'Customer',
@@ -394,7 +425,7 @@
     const badgeClass = 'badge-' + (o.source || 'phone').toLowerCase();
     const itemsHtml = (o.items || []).map(it =>
       '<div class="order-item-line"><span>' + escapeHtml(it.qty) + ' × ' + escapeHtml(it.dishName) + '</span>' +
-      (it.dishId ? '' : '<span class="muted">(no match)</span>') + '</div>'
+      (it.dishId ? '' : '<span class="new-dish-tag" title="Not in your menu yet — add it under Menu & Ingredients to track raw materials">New dish — add ingredients to track raw materials</span>') + '</div>'
     ).join('');
     const payClass = (o.paymentStatus || '').toLowerCase() === 'paid' ? 'pay-paid' : 'pay-pending';
     const isWhatsApp = /whats?app/i.test(o.source || '');
@@ -756,7 +787,10 @@
       return;
     }
     if (!SR) {
-      toast('Voice recognition not supported in this browser. Type into the bar instead — Wispr Flow dictation still works.');
+      const msg = IN_IFRAME
+        ? 'Preview iframe blocks browser mic — use Wispr Flow directly in the voice bar above (auto-submits!) or open in a full browser tab.'
+        : 'Voice recognition not supported in this browser. Type into the bar instead — Wispr Flow dictation still works.';
+      toast(msg);
       refocusVoiceBar();
       return;
     }
@@ -819,7 +853,7 @@
       const err = e && e.error ? e.error : 'unknown';
       if (err === 'not-allowed' || err === 'service-not-allowed') {
         continuous = false;
-        micError('Microphone permission denied. Allow access in your browser, then retry. (In a preview iframe, open the app in its own tab.)');
+        micError(IN_IFRAME ? IFRAME_MIC_HINT : 'Microphone permission denied. Allow access in your browser, then retry.');
       } else if (err === 'no-speech') {
         // benign in continuous mode — just keep listening
         voiceStatus.textContent = 'listening (no speech yet)…';
@@ -866,10 +900,15 @@
   }
 
   // ---------- Init ----------
-  // Auto-focus the voice bar for hands-free dictation on load and re-focus
-  // whenever the window regains focus (e.g. after switching back from another app).
+  // Auto-focus the voice bar for hands-free dictation on load and keep it
+  // focused at all times so Wispr Flow can dictate with zero clicks. We re-focus
+  // on window focus, when returning to the tab, and on a gentle interval.
   setTimeout(refocusVoiceBar, 300);
   window.addEventListener('focus', refocusVoiceBar);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(refocusVoiceBar, 150); });
+  // Periodic safety net: re-focus the voice bar every few seconds unless the
+  // user is actively in a modal or another text field with content.
+  setInterval(refocusVoiceBar, 4000);
   // Some browsers pause SpeechSynthesis/AudioContext until a user gesture;
   // unlock the audio context on first interaction.
   document.addEventListener('pointerdown', function unlock() {

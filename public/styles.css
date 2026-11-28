@@ -201,6 +201,11 @@ h1, h2, h3 { line-height: 1.25; margin: 0; font-weight: 700; }
 .order-extra { font-size: 0.78rem; color: var(--ink-2); display: flex; gap: 10px; flex-wrap: wrap; }
 .pay-pending { color: var(--error); font-weight: 600; }
 .pay-paid { color: var(--success); font-weight: 600; }
+.new-dish-tag {
+  display: inline-block; margin-left: 6px; font-size: 0.68rem; font-weight: 600;
+  color: var(--accent); background: #fff6e6; border: 1px solid #f4d58e;
+  border-radius: 999px; padding: 2px 8px; white-space: nowrap;
+}
 .order-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
 .status-tag {
   font-size: 0.7rem; font-weight: 700; padding: 3px 8px; border-radius: 6px;
