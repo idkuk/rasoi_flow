@@ -22,36 +22,38 @@
       </div>
       <div class="header-actions">
         <select id="kitchenSelect" class="kitchen-select" aria-label="Select kitchen"></select>
-        <button id="newKitchenBtn" class="btn btn-ghost" title="New kitchen">+ Kitchen</button>
+        <button id="newKitchenBtn" class="btn btn-ghost" data-i18n="newKitchen" title="New kitchen">+ Kitchen</button>
         <select id="voiceSelect" class="voice-select" aria-label="Announcement voice" title="Announcement voice"></select>
       </div>
     </div>
   </header>
 
   <!-- Wispr Flow Live Stream receiver -->
-  <section class="voice-bar" id="voiceBar">
+  <section class="voice-bar" id="voiceBar" aria-label="Wispr Flow Live Stream">
+    <div class="voice-bar-top">
+      <span class="live-indicator"><span class="live-dot" aria-hidden="true"></span> <span data-i18n="wisprStreamTitle">Wispr Flow Live Stream</span></span>
+      <span class="voice-status" id="voiceStatus"></span>
+    </div>
     <div class="voice-bar-inner">
-      <div class="wispr-badge">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>
+      <div class="wispr-badge" aria-hidden="true" title="Wispr Flow Live Stream">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 12h2M6 8v8M10 4v16M14 7v10M18 9v6M22 12h-2"/>
         </svg>
       </div>
       <div class="voice-input-wrap">
-        <input id="voiceInput" class="voice-input" type="text" placeholder="Wispr Flow Live Stream — speak any language, auto-submits 1.2s after you stop…" autocomplete="off" autocapitalize="off" spellcheck="false" />
-        <div class="voice-status" id="voiceStatus"></div>
-        <div class="live-pulse" id="livePulse" aria-hidden="true"><span></span></div>
+        <input id="voiceInput" class="voice-input" type="text" autofocus placeholder="Wispr Flow Live Stream — speak any language, auto-submits 1.2s after you stop…" autocomplete="off" autocapitalize="off" spellcheck="false" />
       </div>
-      <button id="submitVoice" class="btn btn-primary">Submit</button>
+      <button id="submitVoice" class="btn btn-primary" data-i18n="submitBtn">Submit</button>
     </div>
-    <div class="voice-hint" id="voiceHint">Speak anywhere using Wispr Flow (auto-detects every language) — or type directly here if testing without Wispr Flow.</div>
+    <div class="voice-hint" id="voiceHint" data-i18n="voiceHint">Speak anywhere using Wispr Flow (auto-detects every language) — or type directly here if testing without Wispr Flow.</div>
   </section>
 
   <main class="app-main">
     <!-- Simulate incoming orders -->
     <section class="card sim-card">
       <div class="card-head">
-        <h2>Simulate Incoming Orders</h2>
-        <span class="muted">Short, non-disturbing source alerts</span>
+        <h2 data-i18n="simulate">Simulate Incoming Orders</h2>
+        <span class="muted" data-i18n="shortAlerts">Short, non-disturbing source alerts</span>
       </div>
       <div class="sim-row">
         <button class="sim-btn sim-zomato" data-source="Zomato">Zomato order</button>
@@ -64,8 +66,8 @@
     <!-- Total raw ingredients tracker -->
     <section class="card totals-card" id="totalsCard">
       <div class="card-head">
-        <h2>Total Raw Ingredients Needed</h2>
-        <span class="muted">Across all active (new/preparing) orders</span>
+        <h2 data-i18n="totalRaw">Total Raw Ingredients Needed</h2>
+        <span class="muted" data-i18n="activeOrders">Across all active (new/preparing) orders</span>
       </div>
       <div id="totalsList" class="totals-list"><div class="muted">No active orders yet.</div></div>
     </section>
@@ -73,7 +75,7 @@
     <!-- Kitchen Prep Board -->
     <section class="card orders-card">
       <div class="card-head">
-        <h2>Kitchen Prep Board</h2>
+        <h2 data-i18n="kitchenPrepBoard">Kitchen Prep Board</h2>
         <div class="filter-row">
           <button class="chip active" data-filter="all">All</button>
           <button class="chip" data-filter="new">New</button>
@@ -81,15 +83,15 @@
           <button class="chip" data-filter="packed">Packed</button>
         </div>
       </div>
-      <!-- Instant language translation bar -->
-      <div class="lang-bar" id="langBar" role="group" aria-label="Translate UI language">
-        <span class="lang-bar-label" id="langBarLabel">Translate:</span>
-        <button class="lang-chip active" data-lang="en">English</button>
-        <button class="lang-chip" data-lang="hi">हिन्दी</button>
-        <button class="lang-chip" data-lang="mr">मराठी</button>
-        <button class="lang-chip" data-lang="gu">ગુજરાતી</button>
-        <button class="lang-chip" data-lang="ta">தமிழ்</button>
-        <button class="lang-chip" data-lang="bn">বাংলা</button>
+      <!-- Google-style instant language translation bar -->
+      <div class="lang-bar" id="langBar" role="tablist" aria-label="Instant Language Translation Bar">
+        <span class="lang-bar-label" id="langBarLabel" data-i18n="translate">Translate:</span>
+        <button class="lang-chip active" role="tab" aria-selected="true" data-lang="en">English</button>
+        <button class="lang-chip" role="tab" aria-selected="false" data-lang="hi">हिन्दी</button>
+        <button class="lang-chip" role="tab" aria-selected="false" data-lang="mr">मराठी</button>
+        <button class="lang-chip" role="tab" aria-selected="false" data-lang="gu">ગુજરાતી</button>
+        <button class="lang-chip" role="tab" aria-selected="false" data-lang="ta">தமிழ்</button>
+        <button class="lang-chip" role="tab" aria-selected="false" data-lang="bn">বাংলা</button>
       </div>
       <div id="ordersList" class="orders-list"></div>
     </section>
@@ -97,8 +99,8 @@
     <!-- Menu & Ingredients -->
     <section class="card menu-card">
       <div class="card-head">
-        <h2>Menu &amp; Ingredients</h2>
-        <button id="addDishBtn" class="btn btn-secondary">+ Add Dish</button>
+        <h2 data-i18n="menuIngredients">Menu &amp; Ingredients</h2>
+        <button id="addDishBtn" class="btn btn-secondary" data-i18n="addDish">+ Add Dish</button>
       </div>
       <div id="dishesList" class="dishes-list"></div>
     </section>
