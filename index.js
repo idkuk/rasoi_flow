@@ -261,6 +261,178 @@ app.post('/api/state', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- Server-side voice command parsing ----------
+// Fuzzy dish matching used by the voice-command endpoint.
+function normalizeToken(w) {
+  w = String(w || '').toLowerCase().trim();
+  // crude plural / common suffix stripping so "tiffins" matches "tiffin"
+  return w.replace(/(s|es)$/,'');
+}
+function fuzzyFindDish(dishes, spokenName) {
+  const spoken = String(spokenName || '').toLowerCase().trim();
+  if (!spoken || !dishes || !dishes.length) return null;
+  const spokenTokens = spoken.split(/\s+/).map(normalizeToken).filter(Boolean);
+  let best = null, bestScore = 0;
+  dishes.forEach(d => {
+    const dname = String(d.name || '').toLowerCase().trim();
+    if (!dname) return;
+    const dTokens = dname.split(/\s+/).map(normalizeToken).filter(Boolean);
+    let score = 0;
+    if (dname === spoken) score = 100;
+    else if (dname.includes(spoken) || spoken.includes(dname)) score = 60;
+    else {
+      spokenTokens.forEach(st => {
+        if (dTokens.some(dt => dt === st || dt.includes(st) || st.includes(dt))) score += 15;
+      });
+    }
+    if (score > bestScore) { bestScore = score; best = d; }
+  });
+  return bestScore >= 15 ? best : null;
+}
+
+// POST /api/voice-command
+// Body: { kitchenId, text } -> parses the spoken text server-side, applies the
+// action (create order / add dish / mark packed / ingredient query), and returns
+// a structured result. NEVER rejects an order because a dish is not on the menu.
+app.post('/api/voice-command', (req, res) => {
+  const body = req.body || {};
+  const kitchenId = String(body.kitchenId || '');
+  const data = loadData();
+  const kitchen = data.kitchens[kitchenId];
+  if (!kitchen) return res.status(404).json({ error: 'Kitchen not found' });
+
+  const text = String(body.text || '').trim();
+  if (!text) return res.json({ intent: 'empty' });
+  const lower = text.toLowerCase();
+  const script = (function () {
+    if (/[\u0900-\u097F]/.test(text)) return 'devanagari';
+    if (/[\u0B80-\u0BFF]/.test(text)) return 'tamil';
+    if (/[\u0C00-\u0C7F]/.test(text)) return 'telugu';
+    if (/[\u0A80-\u0AFF]/.test(text)) return 'gujarati';
+    if (/[\u0980-\u09FF]/.test(text)) return 'bengali';
+    if (/[\u0600-\u06FF]/.test(text)) return 'arabic';
+    return 'latin';
+  })();
+
+  const NUMBER_WORDS = {
+    one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,
+    eleven:11,twelve:12,dozen:12,half:0.5,
+    ek:1,do:2,teen:3,char:4,chaar:4,paanch:5,chh:6,che:6,saat:7,aath:8,nau:9,das:10
+  };
+  function wordToNumber(w){ w=String(w).toLowerCase(); if(/^\d+(\.\d+)?$/.test(w))return parseFloat(w); return NUMBER_WORDS[w]!=null?NUMBER_WORDS[w]:null; }
+  function capitalize(s){ return String(s||'').trim().replace(/\b\w/g,c=>c.toUpperCase()); }
+  function parseIngredients(str){
+    return str.split(/,| aur | and /).map(s=>s.trim()).filter(Boolean).map(p=>{
+      const m=p.match(/^(\d+(?:\.\d+)?)\s*([a-z]+)?\s+(.+)$/i);
+      if(m) return { name:m[3].trim(), qty:parseFloat(m[1]), unit:(m[2]||'g').toLowerCase() };
+      const m2=p.match(/^(.+?)\s+(\d+(?:\.\d+)?)\s*([a-z]+)?$/i);
+      if(m2) return { name:m2[1].trim(), qty:parseFloat(m2[2]), unit:(m2[3]||'g').toLowerCase() };
+      return null;
+    }).filter(Boolean);
+  }
+
+  // Mid-sentence correction
+  const correctionMatch = lower.match(/(nahi actually|nahi|actually|wait)[,\s]+(.+)$/);
+  const effective = correctionMatch ? correctionMatch[2] : lower;
+
+  // Mark packed
+  if (/\b(packed|pack|packed mark|package done|done kar)\b/.test(lower) || /packed mark karo/.test(lower)) {
+    const nameM = lower.match(/([a-z]+)\s+ka\s+order/) || lower.match(/([a-z]+)'s order/) || lower.match(/order\s+of\s+([a-z]+)/);
+    const customer = nameM ? capitalize(nameM[1]) : null;
+    const order = (kitchen.orders||[]).find(o => o.status !== 'packed' &&
+      (customer ? (o.customerName||'').toLowerCase().includes(customer.toLowerCase()) : true));
+    if (!order) return res.json({ intent:'pack', ok:false, message:'No unpacked order found' });
+    order.status = 'packed';
+    saveData(data);
+    return res.json({ intent:'pack', ok:true, orderId:order.id, message:'Order marked packed' });
+  }
+
+  // Ingredient query
+  if (/\b(total ingredients|total kitna|kitna .* lagega|kitna .* chahiye|ingredient total|total raw)\b/.test(lower)) {
+    const totals = {};
+    (kitchen.orders||[]).forEach(o=>{ if(o.status==='packed')return; (o.items||[]).forEach(it=>{
+      const dish = (kitchen.dishes||[]).find(d=>d.id===it.dishId) || (kitchen.dishes||[]).find(d=>d.name===it.dishName);
+      if(!dish)return; (dish.ingredients||[]).forEach(ing=>{
+        const key=(ing.name||'').toLowerCase();
+        if(!totals[key]) totals[key]={name:ing.name,qty:0,unit:ing.unit||'g'};
+        totals[key].qty += (ing.qty||0)*(it.qty||1);
+      });
+    });});
+    return res.json({ intent:'ingredients_query', ok:true, totals });
+  }
+
+  // Add dish
+  const addDishM = lower.match(/(?:add dish|naya dish|dish add|add new dish|add recipe)[:\s]+(.+)$/);
+  if (addDishM) {
+    const rest = addDishM[1];
+    const usesM = rest.match(/^([^,]+?)\s+uses\s+(.+)$/);
+    const colonM = rest.match(/^([^,]+?)\s*[:\-]\s*(.+)$/);
+    let dishName, ingredients;
+    if (usesM) { dishName = capitalize(usesM[1].trim()); ingredients = parseIngredients(usesM[2]); }
+    else if (colonM) { dishName = capitalize(colonM[1].trim()); ingredients = parseIngredients(colonM[2]); }
+    else { dishName = capitalize(rest.split(/uses|with|ingredients/)[0].trim()); ingredients = []; }
+    if (!dishName) return res.json({ intent:'add_dish', ok:false, message:'No dish name detected' });
+    const dish = { id: uid('d'), name: dishName, ingredients };
+    kitchen.dishes.push(dish);
+    saveData(data);
+    return res.json({ intent:'add_dish', ok:true, dish, message:'Dish added: '+dishName });
+  }
+
+  // Order
+  if (/\b(order|tiffin|roll|plate|combo|thali|ka order|place|bhejo|kar do|le lo)\b/.test(lower) || /\d+\s*[a-z]/.test(lower) || lower.split(/\s+/).some(w=>NUMBER_WORDS[w]!=null)) {
+    const cm = lower.match(/([a-z]+)\s+ka\s+(?:phone\s+)?order/) || lower.match(/([a-z]+)'s\s+order/) || lower.match(/order\s+from\s+([a-z]+)/) || lower.match(/([a-z]+)\s+ka\s+order/);
+    const customerName = cm ? capitalize(cm[1]) : '';
+    let source = 'Phone';
+    if (/zomato/.test(lower)) source='Zomato';
+    else if (/swiggy/.test(lower)) source='Swiggy';
+    else if (/whats?app|wa /.test(lower)) source='WhatsApp';
+    else if (/phone|call/.test(lower)) source='Phone';
+
+    const items = [];
+    const itemRegex = /(\d+|one|two|three|four|five|six|seven|eight|nine|ten|dozen|ek|do|teen|char|chaar|paanch|saat|aath|nau|das)\s+([a-z][a-z ]+?)(?=\s*,|\s+less|\s+extra|\s+spicy|\s+payment|\s+at\s+\d|\s+\d+\s*(?:am|pm)|\s+ powai|\s+address|$)/g;
+    let m;
+    while ((m = itemRegex.exec(effective)) !== null) {
+      const qty = wordToNumber(m[1]);
+      const dishName = capitalize(m[2].trim());
+      if (qty && dishName) {
+        // Fuzzy match against saved menu; unmatched dishes still go through.
+        const matched = fuzzyFindDish(kitchen.dishes, dishName);
+        items.push({
+          dishId: matched ? matched.id : '',
+          dishName: matched ? matched.name : dishName,
+          qty,
+          isCustom: !matched
+        });
+      }
+    }
+    if (!items.length) return res.json({ intent:'order', ok:false, message:'Could not detect any dishes' });
+
+    const noteM = lower.match(/(less spicy|extra spicy|less oil|extra cheese|no onion|jain|less salt|sweet)/);
+    const addrM = lower.match(/(powai|andheri|bandra|dadar|worli|juhu|goregaon|malad|thane|navi mumbai|bkc|lower parel)/);
+    const timeM = lower.match(/(\d+\s*(?:am|pm))/);
+    let paymentStatus = 'Pending';
+    if (/paid|online|upi|razorpay|prepaid/.test(lower)) paymentStatus = 'Paid';
+
+    const order = {
+      id: uid('o'),
+      customerName: customerName || 'Customer',
+      source,
+      note: noteM ? noteM[1] : '',
+      address: addrM ? capitalize(addrM[1]) : '',
+      time: timeM ? timeM[1].replace(/\s+/g,'') : '',
+      paymentStatus,
+      items,
+      status: 'new',
+      createdAt: Date.now()
+    };
+    kitchen.orders.unshift(order);
+    saveData(data);
+    return res.json({ intent:'order', ok:true, order, source, message:'Order added from '+source });
+  }
+
+  return res.json({ intent:'unknown', ok:false, message:'Did not understand' });
+});
+
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });

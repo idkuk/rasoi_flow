@@ -28,24 +28,22 @@
     </div>
   </header>
 
-  <!-- Wispr Flow / Hands-Free Voice Bar -->
+  <!-- Wispr Flow Live Stream receiver -->
   <section class="voice-bar" id="voiceBar">
     <div class="voice-bar-inner">
-      <button id="micBtn" class="mic-btn" aria-label="Continuous microphone">
-        <svg id="micIcon" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <div class="wispr-badge">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>
         </svg>
-      </button>
-      <div class="voice-input-wrap">
-        <input id="voiceInput" class="voice-input" type="text" placeholder="Wispr Flow: speak any language — orders, dishes, corrections… (auto-submits 1.2s after you stop)" autocomplete="off" autocapitalize="off" spellcheck="false" />
-        <div class="voice-status" id="voiceStatus"></div>
-        <div class="audio-level" id="audioLevel" aria-hidden="true">
-          <span></span><span></span><span></span><span></span><span></span>
-        </div>
       </div>
-      <button id="submitVoice" class="btn btn-primary">Submit Voice</button>
+      <div class="voice-input-wrap">
+        <input id="voiceInput" class="voice-input" type="text" placeholder="Wispr Flow Live Stream — speak any language, auto-submits 1.2s after you stop…" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <div class="voice-status" id="voiceStatus"></div>
+        <div class="live-pulse" id="livePulse" aria-hidden="true"><span></span></div>
+      </div>
+      <button id="submitVoice" class="btn btn-primary">Submit</button>
     </div>
-    <div class="voice-hint" id="voiceHint">Hands-free: mic listens continuously, voice bar auto-submits 1.2s after you stop. Try: “2 paneer tiffin, less spicy, Powai 1 pm, payment pending”</div>
+    <div class="voice-hint" id="voiceHint">Speak anywhere using Wispr Flow (auto-detects every language) — or type directly here if testing without Wispr Flow.</div>
   </section>
 
   <main class="app-main">
@@ -82,6 +80,16 @@
           <button class="chip" data-filter="preparing">Preparing</button>
           <button class="chip" data-filter="packed">Packed</button>
         </div>
+      </div>
+      <!-- Instant language translation bar -->
+      <div class="lang-bar" id="langBar" role="group" aria-label="Translate UI language">
+        <span class="lang-bar-label" id="langBarLabel">Translate:</span>
+        <button class="lang-chip active" data-lang="en">English</button>
+        <button class="lang-chip" data-lang="hi">हिन्दी</button>
+        <button class="lang-chip" data-lang="mr">मराठी</button>
+        <button class="lang-chip" data-lang="gu">ગુજરાતી</button>
+        <button class="lang-chip" data-lang="ta">தமிழ்</button>
+        <button class="lang-chip" data-lang="bn">বাংলা</button>
       </div>
       <div id="ordersList" class="orders-list"></div>
     </section>

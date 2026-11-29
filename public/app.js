@@ -9,16 +9,167 @@
   let currentFilter = 'all';
   let editingDishId = null;
   let submitTimer = null;
-  let continuous = false;
-  let recognition = null;
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  // Detect whether we are embedded in a restricted preview iframe; if so the
-  // browser mic (getUserMedia / SpeechRecognition) is frequently blocked, but
-  // Wispr Flow dictation into the voice bar still works perfectly.
-  const IN_IFRAME = (function () {
-    try { return window.self !== window.top; } catch (_) { return true; }
-  })();
-  const IFRAME_MIC_HINT = 'Preview iframe blocks browser mic — use Wispr Flow directly in the voice bar above (auto-submits!) or open in a full browser tab.';
+  let currentLang = 'en';
+
+  // ---------- i18n: instant UI translation ----------
+  // Maps English UI keys to each supported language. Covers labels, status,
+  // dietary tags, payment, source names, and the short spoken source alerts.
+  const I18N = {
+    en: {
+      _name: 'English', _voicePrefix: 'One order from ',
+      kitchenPrepBoard: 'Kitchen Prep Board', totalRaw: 'Total Raw Ingredients Needed',
+      menuIngredients: 'Menu & Ingredients', simulate: 'Simulate Incoming Orders',
+      shortAlerts: 'Short, non-disturbing source alerts', activeOrders: 'Across all active (new/preparing) orders',
+      all: 'All', new: 'New', preparing: 'Preparing', packed: 'Packed',
+      markPacked: 'Mark packed', togglePayment: 'Toggle payment', delete: 'Delete',
+      whatsappReceipt: 'WhatsApp Receipt', addDish: '+ Add Dish', newKitchen: '+ Kitchen',
+      payment: 'Payment', pending: 'Pending', paid: 'Paid', note: 'Note',
+      customDishTag: 'Custom Dish — add ingredients to track raw materials',
+      less_spicy: 'Less Spicy', extra_spicy: 'Extra Spicy', less_oil: 'Less Oil',
+      extra_cheese: 'Extra Cheese', no_onion: 'No Onion', jain: 'Jain', less_salt: 'Less Salt', sweet: 'Sweet',
+      no_onion_garlic: 'No Onion-Garlic',
+      zomato: 'Zomato', swiggy: 'Swiggy', whatsapp: 'WhatsApp', phone: 'Phone',
+      orderFrom: 'Order from', orderAdded: 'Order added from', incomingOrder: 'Incoming', order: 'order',
+      noKitchen: 'No kitchen selected', noKitchenShort: 'No kitchen selected.', createOrLoad: 'Create or load a kitchen first.',
+      noActiveOrders: 'No active orders yet.', noOrders: 'No orders here yet. Simulate one above or speak an order.',
+      noDishes: 'No dishes yet. Add one with “+ Add Dish” or by voice.',
+      dishAdded: 'Dish added', orderPacked: 'Order packed',
+      translate: 'Translate:'
+    },
+    hi: {
+      _name: 'हिन्दी', _voicePrefix: 'एक ऑर्डर ', _voiceSuffix: ' से',
+      kitchenPrepBoard: 'किचन प्रिप बोर्ड', totalRaw: 'कुल कच्चा माल ज़रूरी',
+      menuIngredients: 'मेनू और सामग्री', simulate: 'ऑर्डर सिम्युलेट करें',
+      shortAlerts: 'छोटी, बिना परेशानी के स्रोत अलर्ट', activeOrders: 'सभी सक्रिय (नए/तैयार) ऑर्डर में',
+      all: 'सभी', new: 'नया', preparing: 'तैयार हो रहा', packed: 'पैक हो गया',
+      markPacked: 'पैक करें', togglePayment: 'भुगतान बदलें', delete: 'हटाएँ',
+      whatsappReceipt: 'व्हाट्सएप रसीद', addDish: '+ डिश जोड़ें', newKitchen: '+ किचन',
+      payment: 'भुगतान', pending: 'बाकी', paid: 'हो गया', note: 'टिप्पणी',
+      customDishTag: 'नई डिश — कच्चा माल ट्रैक करने के लिए सामग्री जोड़ें',
+      less_spicy: 'कम तीखा', extra_spicy: 'ज़्यादा तीखा', less_oil: 'कम तेल',
+      extra_cheese: 'ज़्यादा चीज़', no_onion: 'बिना प्याज़', jain: 'जैन', less_salt: 'कम नमक', sweet: 'मीठा',
+      no_onion_garlic: 'बिना प्याज-लहसुन',
+      zomato: 'ज़ोमैटो', swiggy: 'स्विगी', whatsapp: 'व्हाट्सएप', phone: 'फ़ोन',
+      orderFrom: 'ऑर्डर', orderAdded: 'ऑर्डर जोड़ा गया', incomingOrder: 'आने वाला', order: 'ऑर्डर',
+      noKitchen: 'कोई किचन चुना नहीं', noKitchenShort: 'कोई किचन नहीं।', createOrLoad: 'पहले किचन बनाएँ या लोड करें।',
+      noActiveOrders: 'अभी कोई सक्रिय ऑर्डर नहीं।', noOrders: 'अभी कोई ऑर्डर नहीं। ऊपर सिम्युलेट करें या बोलें।',
+      noDishes: 'अभी कोई डिश नहीं। “+ डिश जोड़ें” या बोलकर जोड़ें।',
+      dishAdded: 'डिश जोड़ी गई', orderPacked: 'ऑर्डर पैक हुआ',
+      translate: 'अनुवाद:'
+    },
+    mr: {
+      _name: 'मराठी', _voicePrefix: 'एक ऑर्डर ', _voiceSuffix: ' कडून',
+      kitchenPrepBoard: 'किचन प्रेप बोर्ड', totalRaw: 'एकूण कच्चा माल हवा',
+      menuIngredients: 'मेनू आणि सामग्री', simulate: 'ऑर्डर सिम्युलेट करा',
+      shortAlerts: 'लहान, त्रास न देणारे स्रोत अलर्ट', activeOrders: 'सर्व सक्रिय (नवीन/तयार) ऑर्डरमध्ये',
+      all: 'सर्व', new: 'नवीन', preparing: 'तयार होत आहे', packed: 'पॅक झाले',
+      markPacked: 'पॅक करा', togglePayment: 'पेमेंट बदला', delete: 'काढा',
+      whatsappReceipt: 'व्हॉट्सॲप पावती', addDish: '+ डिश जोडा', newKitchen: '+ किचन',
+      payment: 'पेमेंट', pending: 'बाकी', paid: 'झाले', note: 'टीप',
+      customDishTag: 'नवीन डिश — कच्चा माल ट्रॅक करण्यासाठी सामग्री जोडा',
+      less_spicy: 'कमी तिखट', extra_spicy: 'जास्त तिखट', less_oil: 'कमी तेल',
+      extra_cheese: 'जास्त चीज', no_onion: 'कांदा नाही', jain: 'जैन', less_salt: 'कमी मीठ', sweet: 'गोड',
+      no_onion_garlic: 'कांदा-लसूण नाही',
+      zomato: 'झोमाटो', swiggy: 'स्विगी', whatsapp: 'व्हॉट्सॲप', phone: 'फोन',
+      orderFrom: 'ऑर्डर', orderAdded: 'ऑर्डर जोडला', incomingOrder: 'येणारा', order: 'ऑर्डर',
+      noKitchen: 'किचन निवडले नाही', noKitchenShort: 'किचन नाही.', createOrLoad: 'आधी किचन बनवा किंवा लोड करा.',
+      noActiveOrders: 'अजून कोणतेही सक्रिय ऑर्डर नाहीत.', noOrders: 'अजून ऑर्डर नाहीत. वर सिम्युलेट करा किंवा बोला.',
+      noDishes: 'अजून डिश नाहीत. बोलून किंवा “+ डिश जोडा” ने जोडा.',
+      dishAdded: 'डिश जोडली', orderPacked: 'ऑर्डर पॅक झाला',
+      translate: 'भाषांतर:'
+    },
+    gu: {
+      _name: 'ગુજરાતી', _voicePrefix: 'એક ઓર્ડર ', _voiceSuffix: ' થી',
+      kitchenPrepBoard: 'કિચન પ્રેપ બોર્ડ', totalRaw: 'કુલ કાચો માલ જોઈએ',
+      menuIngredients: 'મેનુ અને સામગ્રી', simulate: 'ઓર્ડર સિમ્યુલેટ કરો',
+      shortAlerts: 'ટૂંકા, સહન કરી શકાય તેવા સ્ત્રોત અલર્ટ', activeOrders: 'બધા સક્રિય (નવા/તૈયાર) ઓર્ડરમાં',
+      all: 'બધા', new: 'નવો', preparing: 'તૈયાર થઈ રહ્યો', packed: 'પેક થયો',
+      markPacked: 'પેક કરો', togglePayment: 'ચુકવણી બદલો', delete: 'કાઢી નાખો',
+      whatsappReceipt: 'વ્હોટ્સએપ રસીદ', addDish: '+ વાનગી ઉમેરો', newKitchen: '+ કિચન',
+      payment: 'ચુકવણી', pending: 'બાકી', paid: 'થઈ ગયું', note: 'નોંધ',
+      customDishTag: 'નવી વાનગી — કાચો માલ ટ્રેક કરવા સામગ્રી ઉમેરો',
+      less_spicy: 'ઓછી મરચી', extra_spicy: 'વધુ મરચી', less_oil: 'ઓછું તેલ',
+      extra_cheese: 'વધુ ચીઝ', no_onion: 'ડુંગળી નહીં', jain: 'જૈન', less_salt: 'ઓછું મીઠું', sweet: 'મીઠી',
+      no_onion_garlic: 'ડુંગળી-લસણ નહીં',
+      zomato: 'ઝોમાટો', swiggy: 'સ્વિગી', whatsapp: 'વ્હોટ્સએપ', phone: 'ફોન',
+      orderFrom: 'ઓર્ડર', orderAdded: 'ઓર્ડર ઉમેરાયો', incomingOrder: 'આવતો', order: 'ઓર્ડર',
+      noKitchen: 'કિચન પસંદ નથી', noKitchenShort: 'કિચન નથી.', createOrLoad: 'પહેલા કિચન બનાવો અથવા લોડ કરો.',
+      noActiveOrders: 'હજુ કોઈ સક્રિય ઓર્ડર નથી.', noOrders: 'હજુ ઓર્ડર નથી. ઉપર સિમ્યુલેટ કરો અથવા બોલો.',
+      noDishes: 'હજુ વાનગી નથી. બોલીને અથવા “+ વાનગી ઉમેરો” થી ઉમેરો.',
+      dishAdded: 'વાનગી ઉમેરાઈ', orderPacked: 'ઓર્ડર પેક થયો',
+      translate: 'અનુવાદ:'
+    },
+    ta: {
+      _name: 'தமிழ்', _voicePrefix: 'ஒரு ஆர்டர் ', _voiceSuffix: ' இலிருந்து',
+      kitchenPrepBoard: 'சமையலறை தயாரிப்பு பலகை', totalRaw: 'மொத்த மூலப்பொருள் தேவை',
+      menuIngredients: 'மெனு மற்றும் பொருட்கள்', simulate: 'ஆர்டர்களை உருவாக்கு',
+      shortAlerts: 'சிறிய, இடையூறாற்றாத மூல அறிவிப்புகள்', activeOrders: 'அனைத்து செயலில் உள்ள ஆர்டர்களில்',
+      all: 'அனைத்தும்', new: 'புதிய', preparing: 'தயாரிக்கிறது', packed: 'பேக் செய்யப்பட்டது',
+      markPacked: 'பேக் செய்', togglePayment: 'கட்டணம் மாற்று', delete: 'நீக்கு',
+      whatsappReceipt: 'வாட்ஸ்அப் ரசீது', addDish: '+ உணவு சேர்', newKitchen: '+ சமையலறை',
+      payment: 'கட்டணம்', pending: 'நிலுவை', paid: 'செலுத்தப்பட்டது', note: 'குறிப்பு',
+      customDishTag: 'புதிய உணவு — மூலப்பொருள் கண்காணிக்க பொருட்கள் சேர்க்கவும்',
+      less_spicy: 'குறைவான மசாலா', extra_spicy: 'அதிக மசாலா', less_oil: 'குறைவான எண்ணெய்',
+      extra_cheese: 'அதிக சீஸ்', no_onion: 'வெங்காயம் இல்லை', jain: 'ஜைன்', less_salt: 'குறைவான உப்பு', sweet: 'இனிப்பு',
+      no_onion_garlic: 'வெங்காயம்-பூண்டு இல்லை',
+      zomato: 'சோமாட்டோ', swiggy: 'ஸ்விகி', whatsapp: 'வாட்ஸ்அப்', phone: 'போன்',
+      orderFrom: 'ஆர்டர்', orderAdded: 'ஆர்டர் சேர்க்கப்பட்டது', incomingOrder: 'வரும்', order: 'ஆர்டர்',
+      noKitchen: 'சமையலறை தேர்ந்தெடுக்கப்படவில்லை', noKitchenShort: 'சமையலறை இல்லை.', createOrLoad: 'முதலில் சமையலறை உருவாக்கு அல்லது ஏற்று.',
+      noActiveOrders: 'இன்னும் செயலில் ஆர்டர்கள் இல்லை.', noOrders: 'இன்னும் ஆர்டர்கள் இல்லை. மேலே உருவாக்கு அல்லது பேசு.',
+      noDishes: 'இன்னும் உணவுகள் இல்லை. பேசி அல்லது “+ உணவு சேர்” இல் சேர்க்கவும்.',
+      dishAdded: 'உணவு சேர்க்கப்பட்டது', orderPacked: 'ஆர்டர் பேக் செய்யப்பட்டது',
+      translate: 'மொழிபெயர்:'
+    },
+    bn: {
+      _name: 'বাংলা', _voicePrefix: 'একটি অর্ডার ', _voiceSuffix: ' থেকে',
+      kitchenPrepBoard: 'কিচেন প্রেপ বোর্ড', totalRaw: 'মোট কাঁচামাল দরকার',
+      menuIngredients: 'মেনু এবং উপকরণ', simulate: 'অর্ডার সিমুলেট করুন',
+      shortAlerts: 'ছোট, বিরক্তিকর নয় এমন সোর্স অ্যালার্ট', activeOrders: 'সব সক্রিয় (নতুন/প্রস্তুত) অর্ডারে',
+      all: 'সব', new: 'নতুন', preparing: 'প্রস্তুত হচ্ছে', packed: 'প্যাক হয়েছে',
+      markPacked: 'প্যাক করুন', togglePayment: 'পেমেন্ট বদলান', delete: 'মুছুন',
+      whatsappReceipt: 'হোয়াটসঅ্যাপ রসিদ', addDish: '+ ডিশ যোগ করুন', newKitchen: '+ কিচেন',
+      payment: 'পেমেন্ট', pending: 'বাকি', paid: 'হয়ে গেছে', note: 'নোট',
+      customDishTag: 'নতুন ডিশ — কাঁচামাল ট্র্যাক করতে উপকরণ যোগ করুন',
+      less_spicy: 'কম ঝাল', extra_spicy: 'বেশি ঝাল', less_oil: 'কম তেল',
+      extra_cheese: 'বেশি চিজ', no_onion: 'পেঁয়াজ নেই', jain: 'জৈন', less_salt: 'কম নুন', sweet: 'মিষ্টি',
+      no_onion_garlic: 'পেঁয়াজ-রসুন নেই',
+      zomato: 'জোমাটো', swiggy: 'সুইগি', whatsapp: 'হোয়াটসঅ্যাপ', phone: 'ফোন',
+      orderFrom: 'অর্ডার', orderAdded: 'অর্ডার যোগ হয়েছে', incomingOrder: 'আসা', order: 'অর্ডার',
+      noKitchen: 'কিচেন নির্বাচিত নয়', noKitchenShort: 'কিচেন নেই।', createOrLoad: 'আগে কিচেন তৈরি বা লোড করুন।',
+      noActiveOrders: 'এখনো কোনো সক্রিয় অর্ডার নেই।', noOrders: 'এখনো অর্ডার নেই। উপরে সিমুলেট করুন বা বলুন।',
+      noDishes: 'এখনো ডিশ নেই। বলে বা “+ ডিশ যোগ করুন” এ যোগ করুন।',
+      dishAdded: 'ডিশ যোগ হয়েছে', orderPacked: 'অর্ডার প্যাক হয়েছে',
+      translate: 'অনুবাদ:'
+    }
+  };
+  function t(key) {
+    const lang = I18N[currentLang] || I18N.en;
+    return lang[key] != null ? lang[key] : (I18N.en[key] != null ? I18N.en[key] : key);
+  }
+  // Translate a dietary tag like "less spicy" -> its localized form.
+  function tNote(note) {
+    if (!note) return '';
+    const n = String(note).toLowerCase().trim();
+    const map = { 'less spicy':'less_spicy','extra spicy':'extra_spicy','less oil':'less_oil','extra cheese':'extra_cheese','no onion':'no_onion','jain':'jain','less salt':'less_salt','sweet':'sweet','no onion-garlic':'no_onion_garlic' };
+    const key = map[n];
+    return key ? t(key) : note;
+  }
+  // Translate a source name (Zomato/Swiggy/WhatsApp/Phone) to the current lang.
+  function tSource(src) {
+    const s = String(src||'').toLowerCase();
+    if (s === 'zomato') return t('zomato');
+    if (s === 'swiggy') return t('swiggy');
+    if (/whats?app/.test(s)) return t('whatsapp');
+    if (s === 'phone') return t('phone');
+    return src || 'Phone';
+  }
+  // Build the short spoken alert phrase in the current language.
+  function tAlertPhrase(src) {
+    const lang = I18N[currentLang] || I18N.en;
+    const name = tSource(src);
+    if (lang._voiceSuffix) return (lang._voicePrefix || '') + name + (lang._voiceSuffix || '');
+    return (lang._voicePrefix || 'One order from ') + name;
+  }
 
   // ---------- API ----------
   async function api(path, opts) {
@@ -89,9 +240,9 @@
   $('#voiceSelect').addEventListener('change', e => localStorage.setItem('rasoiflow_voice', e.target.value));
 
   function shortAnnounce(source) {
-    // Short, non-disturbing: only the source
+    // Short, non-disturbing: only the source, translated to the current language.
     const banner = $('#chimeBanner');
-    banner.textContent = 'Order from ' + source;
+    banner.textContent = t('orderFrom') + ' ' + tSource(source);
     banner.hidden = false;
     clearTimeout(banner._t);
     banner._t = setTimeout(() => { banner.hidden = true; }, 2200);
@@ -107,7 +258,8 @@
     } catch (_) {}
     if (speechSynthesis) {
       speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance('One order from ' + source);
+      const phrase = tAlertPhrase(source);
+      const u = new SpeechSynthesisUtterance(phrase);
       const voices = speechSynthesis.getVoices();
       const sel = $('#voiceSelect').value;
       if (sel && voices[+sel]) u.voice = voices[+sel];
@@ -265,91 +417,37 @@
   function capitalize(s) { return (s || '').trim().replace(/\b\w/g, c => c.toUpperCase()); }
 
   // ---------- Apply parsed command ----------
+  // Sends the spoken text to the server-side /api/voice-command endpoint which
+  // handles fuzzy dish matching, custom-dish fallback, and persistence.
   async function applyCommand(parsed) {
     const k = activeKitchen();
-    if (!k) { toast('Create or load a kitchen first.'); return; }
-
-    if (parsed.intent === 'order') {
-      if (!parsed.items.length) { toast('Could not detect any dishes in that order. Try “2 paneer tiffin”.'); return; }
-      // Fuzzy-match each spoken dish to a saved menu item. Unmatched dishes
-      // are STILL added to the order — they just carry no dishId so the order
-      // card shows a friendly "new dish" tag instead of being rejected.
-      parsed.items.forEach(it => {
-        const d = findDish(it.dishName);
-        if (d) { it.dishId = d.id; it.dishName = d.name; it.matched = true; }
-        else { it.dishId = ''; it.matched = false; }
+    if (!k) { toast(t('createOrLoad')); return; }
+    if (parsed.intent === 'unknown' || parsed.intent === 'empty') {
+      toast(t('createOrLoad') ? 'Did not understand. Try “2 paneer tiffin, less spicy, Powai 1 pm, payment pending”.' : '');
+      return;
+    }
+    try {
+      const result = await api('/api/voice-command', {
+        method: 'POST',
+        body: JSON.stringify({ kitchenId: k.id, text: parsed.raw })
       });
-      const order = {
-        customerName: parsed.customerName || 'Customer',
-        source: parsed.source,
-        note: parsed.note,
-        address: parsed.address,
-        time: parsed.time,
-        paymentStatus: parsed.paymentStatus,
-        items: parsed.items,
-        status: 'new'
-      };
-      await api('/api/kitchens/' + k.id + '/orders', { method: 'POST', body: JSON.stringify(order) });
-      shortAnnounce(parsed.source);
-      toast('Order added from ' + parsed.source);
-      await refreshState();
-      return;
-    }
-
-    if (parsed.intent === 'pack') {
-      const order = k.orders.find(o => o.status !== 'packed' &&
-        (parsed.customerName ? (o.customerName || '').toLowerCase().includes(parsed.customerName.toLowerCase()) : true));
-      if (!order) { toast('No unpacked order found to mark packed.'); return; }
-      await api('/api/kitchens/' + k.id + '/orders/' + order.id, { method: 'PUT', body: JSON.stringify({ status: 'packed' }) });
-      toast('Order marked packed' + (parsed.customerName ? ' for ' + parsed.customerName : ''));
-      await refreshState();
-      return;
-    }
-
-    if (parsed.intent === 'add_dish') {
-      if (!parsed.dishName) { toast('Could not detect a dish name.'); return; }
-      await api('/api/kitchens/' + k.id + '/dishes', { method: 'POST', body: JSON.stringify({ name: parsed.dishName, ingredients: parsed.ingredients }) });
-      toast('Dish added: ' + parsed.dishName);
-      await refreshState();
-      return;
-    }
-
-    if (parsed.intent === 'ingredients_query') {
-      const totals = computeTotals(k);
-      if (parsed.ingredient) {
-        const key = parsed.ingredient.toLowerCase();
-        const found = Object.keys(totals).find(n => n.toLowerCase().includes(key));
-        if (found) toast('Total ' + capitalize(found) + ' needed: ' + totals[found].qty + ' ' + totals[found].unit);
-        else toast('No active orders need ' + parsed.ingredient + ' right now.');
-      } else {
-        const lines = Object.entries(totals).map(([n, v]) => n + ': ' + v.qty + v.unit).join(', ');
-        toast(lines ? 'Ingredients: ' + lines : 'No active orders.');
+      if (result.intent === 'order' && result.ok) {
+        shortAnnounce(result.source || parsed.source || 'Phone');
+        toast(t('orderAdded') + ' ' + tSource(result.source || parsed.source));
+      } else if (result.intent === 'pack' && result.ok) {
+        toast(t('orderPacked'));
+      } else if (result.intent === 'add_dish' && result.ok) {
+        toast(t('dishAdded') + ': ' + (result.dish ? result.dish.name : ''));
+      } else if (result.intent === 'ingredients_query' && result.ok) {
+        const lines = Object.entries(result.totals || {}).map(([n, v]) => v.name + ': ' + v.qty + v.unit).join(', ');
+        toast(lines ? t('totalRaw') + ': ' + lines : t('noActiveOrders'));
+      } else if (result.message) {
+        toast(result.message);
       }
-      speakTotals(totals, parsed.ingredient);
-      return;
+      await refreshState();
+    } catch (e) {
+      toast('Error: ' + (e && e.message ? e.message : 'request failed'));
     }
-
-    toast('Did not understand. Try “2 paneer tiffin, less spicy, Powai 1 pm, payment pending”.');
-  }
-
-  function speakTotals(totals, ingredient) {
-    if (!speechSynthesis) return;
-    const entries = Object.entries(totals);
-    if (!entries.length) return;
-    let text;
-    if (ingredient) {
-      const key = ingredient.toLowerCase();
-      const found = entries.find(([n]) => n.toLowerCase().includes(key));
-      if (found) text = 'Total ' + found[0] + ' needed: ' + found[1].qty + ' ' + found[1].unit;
-    } else {
-      text = 'Total ingredients: ' + entries.map(([n, v]) => n + ' ' + v.qty + ' ' + v.unit).join(', ');
-    }
-    if (!text) return;
-    const u = new SpeechSynthesisUtterance(text);
-    const sel = $('#voiceSelect').value;
-    const voices = speechSynthesis.getVoices();
-    if (sel && voices[+sel]) u.voice = voices[+sel];
-    speechSynthesis.speak(u);
   }
 
   // ---------- Ingredient totals ----------
@@ -372,11 +470,47 @@
 
   // ---------- Render ----------
   function render() {
+    renderLabels();
     renderKitchenSelect();
     renderKitchenName();
     renderTotals();
     renderOrders();
     renderDishes();
+  }
+
+  // Re-translate static labels that live directly in the HTML.
+  function renderLabels() {
+    $('#langBarLabel').textContent = t('translate');
+    // Section headings
+    $('h2').forEach(h => {
+      const txt = h.textContent.trim();
+      if (txt === 'Kitchen Prep Board') h.textContent = t('kitchenPrepBoard');
+      else if (txt === 'Total Raw Ingredients Needed') h.textContent = t('totalRaw');
+      else if (txt === 'Menu & Ingredients' || txt === 'Menu &amp; Ingredients') h.textContent = t('menuIngredients');
+      else if (txt === 'Simulate Incoming Orders') h.textContent = t('simulate');
+    });
+    // Simulate buttons keep their brand source names but translated
+    $('.sim-btn').forEach(b => {
+      const src = b.dataset.source;
+      b.textContent = tSource(src) + ' ' + t('order');
+    });
+    // Card sub-labels
+    $('.card-head .muted').forEach(s => {
+      const txt = s.textContent.trim();
+      if (txt.startsWith('Short, non-disturbing')) s.textContent = t('shortAlerts');
+      else if (txt.startsWith('Across all active')) s.textContent = t('activeOrders');
+    });
+    // Filter chips
+    $('.chip').forEach(c => {
+      const f = c.dataset.filter;
+      if (f) c.textContent = t(f);
+    });
+    // Add dish button
+    const addBtn = $('#addDishBtn');
+    if (addBtn) addBtn.textContent = t('addDish');
+    // New kitchen button
+    const nk = $('#newKitchenBtn');
+    if (nk) nk.textContent = t('newKitchen');
   }
 
   function renderKitchenSelect() {
@@ -401,10 +535,10 @@
   function renderTotals() {
     const k = activeKitchen();
     const box = $('#totalsList');
-    if (!k) { box.innerHTML = '<div class="muted">No kitchen selected.</div>'; return; }
+    if (!k) { box.innerHTML = '<div class="muted">' + t('noKitchenShort') + '</div>'; return; }
     const totals = computeTotals(k);
     const entries = Object.entries(totals);
-    if (!entries.length) { box.innerHTML = '<div class="muted">No active orders yet.</div>'; return; }
+    if (!entries.length) { box.innerHTML = '<div class="muted">' + t('noActiveOrders') + '</div>'; return; }
     box.innerHTML = entries.map(([key, v]) =>
       '<div class="total-pill"><div class="name">' + escapeHtml(v.name) + '</div><div class="qty">' + v.qty + ' ' + escapeHtml(v.unit) + '</div></div>'
     ).join('');
@@ -413,10 +547,10 @@
   function renderOrders() {
     const k = activeKitchen();
     const box = $('#ordersList');
-    if (!k) { box.innerHTML = '<div class="empty">No kitchen selected. Create or load one above.</div>'; return; }
+    if (!k) { box.innerHTML = '<div class="empty">' + t('noKitchen') + '. ' + t('createOrLoad') + '</div>'; return; }
     let orders = k.orders || [];
     if (currentFilter !== 'all') orders = orders.filter(o => o.status === currentFilter);
-    if (!orders.length) { box.innerHTML = '<div class="empty">No orders here yet. Simulate one above or speak an order.</div>'; return; }
+    if (!orders.length) { box.innerHTML = '<div class="empty">' + t('noOrders') + '</div>'; return; }
     box.innerHTML = orders.map(o => orderCardHtml(o, k)).join('');
   }
 
@@ -425,28 +559,29 @@
     const badgeClass = 'badge-' + (o.source || 'phone').toLowerCase();
     const itemsHtml = (o.items || []).map(it =>
       '<div class="order-item-line"><span>' + escapeHtml(it.qty) + ' × ' + escapeHtml(it.dishName) + '</span>' +
-      (it.dishId ? '' : '<span class="new-dish-tag" title="Not in your menu yet — add it under Menu & Ingredients to track raw materials">New dish — add ingredients to track raw materials</span>') + '</div>'
+      (it.dishId ? '' : '<span class="custom-dish-tag">' + t('customDishTag') + '</span>') + '</div>'
     ).join('');
     const payClass = (o.paymentStatus || '').toLowerCase() === 'paid' ? 'pay-paid' : 'pay-pending';
     const isWhatsApp = /whats?app/i.test(o.source || '');
+    const noteText = o.note ? tNote(o.note) : '';
     return '<div class="order-card ' + srcClass + (o.status === 'packed' ? ' packed' : '') + '">' +
       '<div class="order-top"><div class="order-meta">' +
-        '<span class="source-badge ' + badgeClass + '">' + escapeHtml(o.source || 'Phone') + '</span>' +
+        '<span class="source-badge ' + badgeClass + '">' + escapeHtml(tSource(o.source || 'Phone')) + '</span>' +
         '<span class="order-customer">' + escapeHtml(o.customerName || 'Customer') + '</span>' +
-        '<span class="status-tag status-' + escapeHtml(o.status) + '">' + escapeHtml(o.status) + '</span>' +
+        '<span class="status-tag status-' + escapeHtml(o.status) + '">' + escapeHtml(t(o.status)) + '</span>' +
       '</div></div>' +
       '<div class="order-items">' + (itemsHtml || '<span class="muted">No items</span>') + '</div>' +
-      (o.note ? '<div class="order-note">Note: ' + escapeHtml(o.note) + '</div>' : '') +
+      (noteText ? '<div class="order-note">' + escapeHtml(t('note')) + ': ' + escapeHtml(noteText) + '</div>' : '') +
       '<div class="order-extra">' +
         (o.address ? '<span>📍 ' + escapeHtml(o.address) + '</span>' : '') +
         (o.time ? '<span>🕒 ' + escapeHtml(o.time) + '</span>' : '') +
-        '<span class="' + payClass + '">Payment: ' + escapeHtml(o.paymentStatus || 'Pending') + '</span>' +
+        '<span class="' + payClass + '">' + escapeHtml(t('payment')) + ': ' + escapeHtml(t((o.paymentStatus||'').toLowerCase()==='paid'?'paid':'pending')) + '</span>' +
       '</div>' +
       '<div class="order-actions">' +
-        (o.status !== 'packed' ? '<button class="btn btn-ghost btn-sm" data-act="pack" data-id="' + o.id + '">Mark packed</button>' : '') +
-        (isWhatsApp || /phone/i.test(o.source || '') ? '<button class="btn btn-secondary btn-sm" data-act="receipt" data-id="' + o.id + '">WhatsApp Receipt</button>' : '') +
-        '<button class="btn btn-ghost btn-sm" data-act="togglepay" data-id="' + o.id + '">Toggle payment</button>' +
-        '<button class="btn btn-ghost btn-sm" data-act="delorder" data-id="' + o.id + '">Delete</button>' +
+        (o.status !== 'packed' ? '<button class="btn btn-ghost btn-sm" data-act="pack" data-id="' + o.id + '">' + t('markPacked') + '</button>' : '') +
+        (isWhatsApp || /phone/i.test(o.source || '') ? '<button class="btn btn-secondary btn-sm" data-act="receipt" data-id="' + o.id + '">' + t('whatsappReceipt') + '</button>' : '') +
+        '<button class="btn btn-ghost btn-sm" data-act="togglepay" data-id="' + o.id + '">' + t('togglePayment') + '</button>' +
+        '<button class="btn btn-ghost btn-sm" data-act="delorder" data-id="' + o.id + '">' + t('delete') + '</button>' +
       '</div>' +
     '</div>';
   }
@@ -454,14 +589,14 @@
   function renderDishes() {
     const k = activeKitchen();
     const box = $('#dishesList');
-    if (!k) { box.innerHTML = '<div class="empty">No kitchen selected.</div>'; return; }
+    if (!k) { box.innerHTML = '<div class="empty">' + t('noKitchen') + '</div>'; return; }
     const dishes = k.dishes || [];
-    if (!dishes.length) { box.innerHTML = '<div class="empty">No dishes yet. Add one with “+ Add Dish” or by voice: “Add dish: Dal Khichdi uses 100g rice, 50g moong dal”.</div>'; return; }
+    if (!dishes.length) { box.innerHTML = '<div class="empty">' + t('noDishes') + '</div>'; return; }
     box.innerHTML = dishes.map(d =>
       '<div class="dish-card"><div class="dish-card-head"><span class="dish-name">' + escapeHtml(d.name) + '</span>' +
       '<div style="display:flex;gap:6px">' +
         '<button class="btn btn-ghost btn-sm" data-act="editdish" data-id="' + d.id + '">Edit</button>' +
-        '<button class="btn btn-ghost btn-sm" data-act="deldish" data-id="' + d.id + '">Delete</button>' +
+        '<button class="btn btn-ghost btn-sm" data-act="deldish" data-id="' + d.id + '">' + t('delete') + '</button>' +
       '</div></div>' +
       '<div class="dish-ingredients">' + (d.ingredients || []).map(i => '<span class="ing-chip">' + escapeHtml(i.qty) + escapeHtml(i.unit) + ' ' + escapeHtml(i.name) + '</span>').join('') + '</div>' +
       '</div>'
@@ -647,21 +782,19 @@
     catch (_) { toast('Copy failed — select and copy manually.'); }
   });
 
-  // ---------- Voice input ----------
+  // ---------- Voice input (Wispr Flow Live Stream) ----------
+  // The broken Web Speech API mic button has been removed. Wispr Flow is an
+  // external dictation engine that types directly into the auto-focused input
+  // below — no in-browser mic permission is needed, so it works inside preview
+  // iframes. We keep the input auto-focused and auto-submit 1.2s after text
+  // stops changing.
   const voiceInput = $('#voiceInput');
-  const micBtn = $('#micBtn');
   const voiceStatus = $('#voiceStatus');
-  const audioLevel = $('#audioLevel');
-  const levelBars = $('#audioLevel span');
 
-  // Re-focus the voice bar so Wispr Flow can keep dictating hands-free.
-  // Called after every order is added and on various focus-loss events.
   function refocusVoiceBar() {
-    // Don't steal focus while a modal is open or a text field inside a modal is focused.
     const anyModalOpen = $('.modal').some(m => !m.hidden);
     if (anyModalOpen) return;
     const ae = document.activeElement;
-    // Don't yank focus from another input the user is actively typing into.
     if (ae && ae !== voiceInput && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA') && ae.value) return;
     try { voiceInput.focus({ preventScroll: true }); } catch (_) { voiceInput.focus(); }
   }
@@ -679,20 +812,18 @@
     clearTimeout(submitTimer);
     const text = voiceInput.value.trim();
     if (!text) { refocusVoiceBar(); return; }
+    // Parse locally only to determine intent; the server does the real work.
     const parsed = parseCommand(text);
     voiceInput.value = '';
     voiceStatus.textContent = '';
     applyCommand(parsed).finally(refocusVoiceBar);
   }
 
-  // Listen to input, change, AND keydown so dictation tools that fire
-  // synthetic events (or only 'change' on blur) are all caught.
   voiceInput.addEventListener('input', scheduleAutoSubmit);
   voiceInput.addEventListener('change', scheduleAutoSubmit);
   voiceInput.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); submitVoiceText(); }
   });
-  // Re-focus if the bar ever loses focus to the body (e.g. after a toast click).
   voiceInput.addEventListener('blur', () => {
     setTimeout(() => {
       const ae = document.activeElement;
@@ -701,216 +832,13 @@
   });
   $('#submitVoice').addEventListener('click', submitVoiceText);
 
-  // ---------- Audio level visualizer ----------
-  let audioCtx = null;
-  let analyser = null;
-  let mediaStream = null;
-  let levelRAF = 0;
-
-  function startLevelVisualizer(stream) {
-    stopLevelVisualizer();
-    mediaStream = stream;
-    try {
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const source = audioCtx.createMediaStreamSource(stream);
-      analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 64;
-      analyser.smoothingTimeConstant = 0.7;
-      source.connect(analyser);
-      audioLevel.classList.add('active');
-      const data = new Uint8Array(analyser.frequencyBinCount);
-      const tick = () => {
-        if (!analyser) return;
-        analyser.getByteFrequencyData(data);
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) sum += data[i];
-        const avg = sum / data.length / 255; // 0..1
-        const segs = levelBars.length;
-        const lit = Math.round(avg * segs * 1.8);
-        levelBars.forEach((bar, i) => {
-          const on = i < lit;
-          bar.style.transform = on ? 'scaleY(' + (0.5 + Math.min(1, (lit - i) / 3)) + ')' : 'scaleY(0.25)';
-        });
-        if (avg > 0.45) audioLevel.classList.add('peak'); else audioLevel.classList.remove('peak');
-        levelRAF = requestAnimationFrame(tick);
-      };
-      tick();
-    } catch (e) {
-      // Visualizer is a nice-to-have; fall back to a CSS pulse only.
-      audioLevel.classList.add('active');
-    }
-  }
-
-  function stopLevelVisualizer() {
-    cancelAnimationFrame(levelRAF);
-    levelRAF = 0;
-    audioLevel.classList.remove('active', 'peak');
-    levelBars.forEach(bar => { bar.style.transform = 'scaleY(0.25)'; });
-    if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
-    if (audioCtx) { try { audioCtx.close(); } catch (_) {} audioCtx = null; }
-    analyser = null;
-  }
-
-  // ---------- Continuous mic via SpeechRecognition ----------
-  // Keep a separate getUserMedia stream purely for the visualizer so the user
-  // gets a live audio-level indicator even though SpeechRecognition owns the
-  // actual transcription. We request the mic once on first toggle.
-  async function ensureMicStream() {
-    if (mediaStream) return mediaStream;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return null;
-    try {
-      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      return mediaStream;
-    } catch (e) {
-      return null;
-    }
-  }
-
-  micBtn.addEventListener('click', toggleMic);
-
-  function setMicState(cls) {
-    micBtn.classList.remove('listening', 'denied', 'idle-busy');
-    if (cls) micBtn.classList.add(cls);
-  }
-
-  function micError(message) {
-    setMicState('denied');
-    voiceStatus.textContent = message;
-    stopLevelVisualizer();
-    toast(message);
-    setTimeout(() => { if (!continuous) voiceStatus.textContent = ''; }, 3000);
-  }
-
-  async function toggleMic() {
-    if (continuous) {
-      stopMic();
-      return;
-    }
-    if (!SR) {
-      const msg = IN_IFRAME
-        ? 'Preview iframe blocks browser mic — use Wispr Flow directly in the voice bar above (auto-submits!) or open in a full browser tab.'
-        : 'Voice recognition not supported in this browser. Type into the bar instead — Wispr Flow dictation still works.';
-      toast(msg);
-      refocusVoiceBar();
-      return;
-    }
-    // Start SpeechRecognition FIRST — it manages its own microphone permission
-    // separately from getUserMedia. In sandboxed preview iframes getUserMedia is
-    // often blocked, but SpeechRecognition can still work, so we must not gate it.
-    setMicState('idle-busy');
-    voiceStatus.textContent = 'Starting microphone…';
-
-    let createdRecognition = null;
-    try {
-      createdRecognition = new SR();
-    } catch (e) {
-      micError('SpeechRecognition unavailable in this browser.');
-      return;
-    }
-    createdRecognition.continuous = true;
-    createdRecognition.interimResults = true;
-    // Some browsers reject an empty lang; pick the user's locale as a neutral default.
-    // Wispr Flow overrides the actual transcription language regardless.
-    createdRecognition.lang = (navigator.language && navigator.language.length >= 2) ? navigator.language : 'en-IN';
-
-    continuous = true;
-    recognition = createdRecognition;
-    setMicState('listening');
-    voiceStatus.textContent = 'listening…';
-
-    // Best-effort audio-level visualizer. If getUserMedia is blocked (common in
-    // preview iframes), just skip it — the mic still works without the bars.
-    ensureMicStream().then(stream => {
-      if (stream && continuous) startLevelVisualizer(stream);
-    }).catch(() => {});
-
-    let baseText = '';
-    createdRecognition.onresult = (ev) => {
-      let interim = '';
-      let finalChunk = '';
-      for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        const res = ev.results[i];
-        if (!res) continue;
-        const alt = res[0];
-        const transcript = alt && typeof alt.transcript === 'string' ? alt.transcript : '';
-        if (res.isFinal) finalChunk += transcript;
-        else interim += transcript;
-      }
-      if (finalChunk) {
-        const clean = finalChunk.trim();
-        if (clean) {
-          baseText += (baseText ? ' ' : '') + clean;
-          voiceInput.value = baseText;
-          scheduleAutoSubmit();
-          // After auto-submit clears the box, reset the running base text.
-          setTimeout(() => { baseText = voiceInput.value; }, 1300);
-        }
-      } else if (interim) {
-        voiceInput.value = (baseText ? baseText + ' ' : '') + interim.trim();
-      }
-    };
-    createdRecognition.onerror = (e) => {
-      const err = e && e.error ? e.error : 'unknown';
-      if (err === 'not-allowed' || err === 'service-not-allowed') {
-        continuous = false;
-        micError(IN_IFRAME ? IFRAME_MIC_HINT : 'Microphone permission denied. Allow access in your browser, then retry.');
-      } else if (err === 'no-speech') {
-        // benign in continuous mode — just keep listening
-        voiceStatus.textContent = 'listening (no speech yet)…';
-      } else if (err === 'audio-capture') {
-        continuous = false;
-        micError('No microphone found. Connect a mic and retry.');
-      } else if (err === 'network') {
-        voiceStatus.textContent = 'network error — will retry…';
-      } else {
-        voiceStatus.textContent = 'mic error: ' + err;
-      }
-    };
-    createdRecognition.onend = () => {
-      if (continuous && recognition === createdRecognition) {
-        // Restart recognition automatically (Chrome stops it periodically).
-        try { createdRecognition.start(); } catch (_) {}
-      } else if (!continuous) {
-        setMicState(null);
-        voiceStatus.textContent = '';
-        stopLevelVisualizer();
-      }
-    };
-    try {
-      createdRecognition.start();
-    } catch (e) {
-      // If it's already started, that's fine; otherwise surface the error.
-      continuous = false;
-      recognition = null;
-      micError('Could not start microphone. Try again.');
-    }
-  }
-
-  function stopMic() {
-    continuous = false;
-    setMicState(null);
-    voiceStatus.textContent = '';
-    if (recognition) {
-      recognition.onend = null; // prevent auto-restart
-      try { recognition.stop(); } catch (_) {}
-      recognition = null;
-    }
-    stopLevelVisualizer();
-    refocusVoiceBar();
-  }
-
   // ---------- Init ----------
-  // Auto-focus the voice bar for hands-free dictation on load and keep it
-  // focused at all times so Wispr Flow can dictate with zero clicks. We re-focus
-  // on window focus, when returning to the tab, and on a gentle interval.
+  // Auto-focus the Wispr Flow Live Stream input on load and keep it focused.
   setTimeout(refocusVoiceBar, 300);
   window.addEventListener('focus', refocusVoiceBar);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(refocusVoiceBar, 150); });
-  // Periodic safety net: re-focus the voice bar every few seconds unless the
-  // user is actively in a modal or another text field with content.
   setInterval(refocusVoiceBar, 4000);
-  // Some browsers pause SpeechSynthesis/AudioContext until a user gesture;
-  // unlock the audio context on first interaction.
+  // Unlock audio context on first user gesture (for the chime + speech).
   document.addEventListener('pointerdown', function unlock() {
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -918,6 +846,21 @@
     } catch (_) {}
     document.removeEventListener('pointerdown', unlock);
   }, { once: true });
+
+  // Language bar: one-tap translation
+  $('.lang-chip').forEach(chip => chip.addEventListener('click', () => {
+    $('.lang-chip').forEach(c => c.classList.remove('active'));
+    chip.classList.add('active');
+    currentLang = chip.dataset.lang;
+    localStorage.setItem('rasoiflow_lang', currentLang);
+    render();
+  }));
+  // Restore saved language
+  const savedLang = localStorage.getItem('rasoiflow_lang');
+  if (savedLang && I18N[savedLang]) {
+    currentLang = savedLang;
+    $('.lang-chip').forEach(c => c.classList.toggle('active', c.dataset.lang === savedLang));
+  }
 
   refreshState().then(() => {
     if (!Object.keys(state.kitchens).length) openModal('kitchenModal');
