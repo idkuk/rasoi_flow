@@ -378,9 +378,20 @@ app.post('/api/voice-command', (req, res) => {
   const correctionMatch = lower.match(new RegExp('(?:nahi\\s+actually|actually|wait|nahi\\s*,\\s*(?=' + NUM_PATTERN + '|order))[\\s,.…]+(.+)$', 'i'));
   const effective = correctionMatch ? correctionMatch[1].trim() : lower;
 
+  const CUST_POSTPOSITIONS = '(?:ka|ke|ki|का|के|की|cha|chi|che|चा|ची|चे)';
+  const CUST_ORDER_NOUNS = '(?:order|ऑर्डर|liye|लिए|में)';
+  const CUST_FULL_RE = new RegExp(
+    '([a-z\\u0900-\\u0DFF]+)\\s+' + CUST_POSTPOSITIONS + '\\s+(?:(?:phone|zomato|swiggy|whatsapp|wa)\\s+)?' + CUST_ORDER_NOUNS + '(?:\\s+(?:में|mein|me))?',
+    'i'
+  );
+  const CUST_NUM_RE = new RegExp(
+    '([a-z\\u0900-\\u0DFF]+)\\s+' + CUST_POSTPOSITIONS + '(?=\\s+' + NUM_PATTERN + '(?![\\p{L}\\p{N}]))',
+    'iu'
+  );
+
   // Mark packed
   if (/\b(packed|pack karo|packed mark|package done|done kar|mark packed)\b/.test(effective)) {
-    const nameM = effective.match(/([a-z]+)\s+ka\s+order/) || effective.match(/([a-z]+)'s order/) || effective.match(/order\s+of\s+([a-z]+)/);
+    const nameM = effective.match(CUST_FULL_RE) || effective.match(/([a-z\u0900-\u0DFF]+)'s\s+(?:order|ऑर्डर)/) || effective.match(/(?:order|ऑर्डर)\s+(?:of|from|for)\s+([a-z\u0900-\u0DFF]+)/);
     const customer = nameM ? formatDishName(nameM[1]) : null;
     const order = (kitchen.orders || []).find(o => o.status !== 'packed' &&
       (customer ? (o.customerName || '').toLowerCase().includes(customer.toLowerCase()) : true));
@@ -427,12 +438,13 @@ app.post('/api/voice-command', (req, res) => {
   }
 
   // Order extraction (never rejects valid dish speech even if not on saved menu)
-  const SOURCE_WORDS = new Set(['zomato', 'swiggy', 'whatsapp', 'wa', 'phone', 'call']);
+  const NON_CUSTOMER_WORDS = new Set(['zomato', 'swiggy', 'whatsapp', 'wa', 'phone', 'call', 'new', 'add', 'deliver', 'delivery', 'please', 'order', 'ऑर्डर']);
   let customerName = '';
-  const cm = effective.match(/([a-z\u0900-\u0DFF]+)\s+ka\s+(?:phone|zomato|swiggy|whatsapp|wa)?\s*order/) ||
-    effective.match(/([a-z\u0900-\u0DFF]+)'s\s+(?:phone|zomato|swiggy|whatsapp|wa)?\s*order/) ||
-    effective.match(/order\s+(?:from|for)\s+([a-z\u0900-\u0DFF]+)/);
-  if (cm && cm[1] && !SOURCE_WORDS.has(cm[1].toLowerCase())) {
+  const cm = effective.match(CUST_FULL_RE) ||
+    effective.match(CUST_NUM_RE) ||
+    effective.match(/([a-z\u0900-\u0DFF]+)'s\s+(?:(?:phone|zomato|swiggy|whatsapp|wa)\s+)?(?:order|ऑर्डर)/) ||
+    effective.match(/(?:order|ऑर्डर)\s+(?:from|for)\s+([a-z\u0900-\u0DFF]+)/);
+  if (cm && cm[1] && !NON_CUSTOMER_WORDS.has(cm[1].toLowerCase())) {
     customerName = formatDishName(cm[1]);
   }
 
@@ -468,7 +480,7 @@ app.post('/api/voice-command', (req, res) => {
   const address = addrM && addrM[1] ? formatDishName(addrM[1]) : '';
   if (addrM) working = working.replace(new RegExp(addrRe.source, 'gi'), ',');
 
-  const timeRe = /\b(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b/i;
+  const timeRe = /\b(?:at\s+|by\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b/i;
   const timeM = working.match(timeRe);
   const time = timeM && timeM[1] ? timeM[1].replace(/\s+/g, '') : '';
   if (timeM) working = working.replace(new RegExp(timeRe.source, 'gi'), ',');
@@ -484,14 +496,25 @@ app.post('/api/voice-command', (req, res) => {
     working = working.replace(payPaidRe, ',');
   }
 
-  // Strip customer/source order prefixes and conversational fillers
+  // Strip customer/source order prefixes and conversational/command fillers (Unicode-safe boundaries)
+  const CUST_STRIP_FULL_RE = new RegExp(
+    '(?:(?:to|for|in)\\s+)?[a-z\\u0900-\\u0DFF]+\\s+' + CUST_POSTPOSITIONS + '\\s+(?:(?:phone|zomato|swiggy|whatsapp|wa)\\s+)?' + CUST_ORDER_NOUNS + '(?:\\s+(?:में|mein|me))?\\s*[:\\-]*',
+    'gi'
+  );
+  const CUST_STRIP_NUM_RE = new RegExp(
+    '(?:(?:to|for|in)\\s+)?[a-z\\u0900-\\u0DFF]+\\s+' + CUST_POSTPOSITIONS + '(?=\\s+' + NUM_PATTERN + '(?![\\p{L}\\p{N}]))\\s*[:\\-]*',
+    'giu'
+  );
+  const FILLER_RE = /(?<![\p{L}\p{N}])(?:add|karo|करो|deliver|delivery|में|mein|bhejna|भेजना|please|plz|order|ऑर्डर|place|kar\s+do|kardo|कर\s+दो|bhejo|भेजो|le\s+lo|ले\s+लो|de\s+do|दे\s+दो|chahiye|चाहिए|payment|address|liye|लिए)(?![\p{L}\p{N}])/giu;
+
   working = working
-    .replace(/[a-z\u0900-\u0DFF]+'s\s+(?:phone|zomato|swiggy|whatsapp|wa)?\s*order\s*[:\-]*/gi, ',')
-    .replace(/[a-z\u0900-\u0DFF]+\s+ka\s+(?:phone|zomato|swiggy|whatsapp|wa)?\s*order\s*[:\-]*/gi, ',')
-    .replace(/\b(?:new\s+)?(?:zomato|swiggy|whats?app|phone|call)\s+order\s*[:\-]*/gi, ',')
-    .replace(/\border\s+(?:from|for)\s+[a-z\u0900-\u0DFF]+\s*[:\-]*/gi, ',')
+    .replace(/(?:(?:to|for|in)\s+)?[a-z\u0900-\u0DFF]+'s\s+(?:(?:phone|zomato|swiggy|whatsapp|wa)\s+)?(?:order|ऑर्डर)\s*[:\-]*/gi, ',')
+    .replace(CUST_STRIP_FULL_RE, ',')
+    .replace(CUST_STRIP_NUM_RE, ',')
+    .replace(/\b(?:new\s+)?(?:zomato|swiggy|whats?app|phone|call)\s+(?:order|ऑर्डर)\s*[:\-]*/gi, ',')
+    .replace(/(?:order|ऑर्डर)\s+(?:from|for)\s+[a-z\u0900-\u0DFF]+\s*[:\-]*/gi, ',')
     .replace(/\b(?:from|on)\s+(?:zomato|swiggy|whats?app|phone)\b/gi, ',')
-    .replace(/\b(?:please|plz|order|place|kar\s+do|kardo|bhejo|le\s+lo|de\s+do|chahiye|payment|address)\b/gi, ',')
+    .replace(FILLER_RE, ',')
     .replace(/[.।!?…]+/g, ',');
 
   // Split adjacent items when a second quantity follows a dish name (e.g. "2 paneer tiffin 1 dal khichdi")
