@@ -1,5 +1,13 @@
 # RasoiFlow
 
+## Quick Links
+- **Demo Video (1:49):** https://youtu.be/RDsuK7g-o_c
+- **Live Deployed App:** https://rasoi-flow.onrender.com/
+- **Hackathon:** Scaler × Wispr Flow — Build for Bharat (Livelihoods & Small Business)
+
+### Instant Local-Language Translation Bar
+- One-tap Google-style language bar (`English | हिन्दी | मराठी | ગુજરાતી | தமிழ் | বাংলা`) translates English Zomato/Swiggy orders, UI labels, and dietary tags into the cook's native language.
+
 Automatic, every-language **voice-first order & ingredient manager** for Indian home chefs and cloud kitchens.
 
 Built with Node.js + Express and a single local JSON file for storage — **zero external API keys, zero cloud database setup.** Data survives restarts on disk at `./data/rasoiflow.json`.
